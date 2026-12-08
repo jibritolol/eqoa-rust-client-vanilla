@@ -5,6 +5,11 @@ in the same push as the changes it describes. The dev release's page shows them
 (`release/notes.sh`, from `.github/workflows/dev.yml`); an edit to this file alone
 is put on the page by `.github/workflows/notes.yml`.
 
+## 2026-12-08 · Dark Places: choose how caves and rooms look under Traced Light
+
+- **New option: Dark Places** (Extended → Graphics → Lighting, under Traced Light; for its **Bounce** way). The game lit its caves, dungeons, Neriak and its rooms by painting light into their walls, which Bounce replaces with traced light. Choose how those places look: **Painted Fill** (the default) keeps the game's painted light there as a soft fill, dimmer in tight corners, with torches, braziers and your lantern traced over it, close to the colours you know; **Torches Only** lights them by their torches, braziers and your lantern alone, brighter and reaching farther, and your eyes adjust indoors: warm pools of light and real darkness between them. Under the open sky both look the same.
+- Switching it takes effect at once, with no pause. It costs well under a millisecond a frame on an RTX 5070 laptop. Nothing changes unless Traced Light is on.
+
 ## 2026-12-08 · The browser page enters the world again
 
 - The browser page stopped as you entered the world after tonight's update ("time not implemented on this platform"). It enters as before now.
