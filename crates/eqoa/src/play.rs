@@ -143,7 +143,7 @@ struct Puppet {
     /// The world box of its posed skeleton's nodes this frame (min, max),
     /// which a mouse click hits as well as its upright (`creature_at_for`:
     /// a drake's wings, a horse's length, a giant's breadth; Heirloom 4502).
-    pick_box: Option<([f32; 3], [f32; 3])>,
+    pick_box: PickBox,
     /// Slot 4's place this frame (`CalcSlotWorldTransform(4)`), which a
     /// damage number floats from.
     slot4_at: Option<[f32; 3]>,
@@ -911,6 +911,8 @@ pub struct Play {
     /// (`far_pose_every`), and how many were far the last frame.
     drawn: u32,
     far_last: u32,
+    /// Reused after both the body and cape have copied their matrices.
+    pose_palette: Vec<[[f32; 4]; 4]>,
 }
 
 /// Past the game's own distance (drawn only for NPC/PC Distance) a
@@ -1654,6 +1656,33 @@ fn pick_head(foot: glam::Vec3, name_at: Option<[f32; 3]>) -> glam::Vec3 {
     head
 }
 
+/// Only a pick needs the node walk. A missing box is also a result, distinct
+/// from a slot skipped this frame. The centre and nodes belong to the same
+/// placement until the next frame resets this cache, even on a reused slot.
+enum PickBox {
+    Unplaced,
+    Placed(std::cell::OnceCell<Option<([f32; 3], [f32; 3])>>),
+}
+
+impl PickBox {
+    fn get(&self, cs: &CSprite<Ee>, centre: &Matrix44<Ee>) -> Option<([f32; 3], [f32; 3])> {
+        match self {
+            Self::Unplaced => None,
+            Self::Placed(cell) => *cell.get_or_init(|| node_box(cs, centre)),
+        }
+    }
+}
+
+/// A skipped pose leaves the previous GPU palette in place. Never pass
+/// the preceding character's matrices to this one, even on a skipped pose.
+fn pose_palette<'a>(scratch: &'a mut Vec<[[f32; 4]; 4]>, blend: &[Matrix44<Ee>], pose: bool) -> &'a [[[f32; 4]; 4]] {
+    scratch.clear();
+    if pose {
+        scratch.extend(blend.iter().map(|m| m.to_cols()));
+    }
+    scratch
+}
+
 /// The world box (min, max) of a posed sprite's nodes under the actor's
 /// transform `m`: what the mouse picks besides its upright
 /// (`Play::creature_at_for`). None with no nodes.
@@ -2092,7 +2121,7 @@ fn build_puppet_in(lib: &Library, g: &mut Gpu, e: &net::entity::Entity, look: Op
                     if !trims.is_empty() {
                         g.renderer.set_trims(g.device, g.queue, &mut gpu, &model, &trims, &textures);
                     }
-                    let mut p = Puppet { id: e.id, model: e.drawn_model, look: given, sprite, anims, rand, gpu, fp_body_requested: body_wanted, fp_body, attached, held, projectile, name_at: None, pick_box: None, slot4_at: None, actor_m: Matrix44::identity(), centre: Matrix44::identity(), weapons, trail: Default::default(), first: true, shown: false, era, textures: crate::texpack::generation(), device: crate::gpulost::device(), cape: None, lights: None, race_look, tint, petdye, pet_particles, aura, pieces, wisp, wisp_rig, prop, player, plant: Default::default() };
+                    let mut p = Puppet { id: e.id, model: e.drawn_model, look: given, sprite, anims, rand, gpu, fp_body_requested: body_wanted, fp_body, attached, held, projectile, name_at: None, pick_box: PickBox::Unplaced, slot4_at: None, actor_m: Matrix44::identity(), centre: Matrix44::identity(), weapons, trail: Default::default(), first: true, shown: false, era, textures: crate::texpack::generation(), device: crate::gpulost::device(), cape: None, lights: None, race_look, tint, petdye, pet_particles, aura, pieces, wisp, wisp_rig, prop, player, plant: Default::default() };
                     p.set_casts();
                     Some(p)
                 })
@@ -4664,7 +4693,7 @@ impl Play {
         // Msg000D reads `m_speed` out of the dump
         let speed = dump.speed;
         let item_quickbar = crate::itemquickbar::ItemQuickbar::load(player.server_id, &dump.player.name);
-        let mut p = Play { session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), pc_gems: Default::default(), autocast: Default::default(), macro_gems: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
+        let mut p = Play { session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), pc_gems: Default::default(), autocast: Default::default(), macro_gems: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, pose_palette: Vec::new(), fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
         p.take_abilities();
         p.npcw_world_entry();
         // world entry: LoadModels and StreamFillCache under the loading screen
@@ -5819,7 +5848,7 @@ impl Play {
             // where a creature was (Heirloom 4556: a treant elder clicked, a
             // diviner of another camp picked)
             if let Some(p) = self.puppets[slot].as_mut() {
-                p.pick_box = None;
+                p.pick_box = PickBox::Unplaced;
             }
             // each one as the game draws it: its `GetModel()` as `Changed`
             // last set it (`drawn_model`)
@@ -5990,6 +6019,7 @@ impl Play {
         for (slot, entity) in self.entities.slots.iter().enumerate() {
             let Some(Posing { hidden, prop, scale, off, actor, at, eye, shown, pose, centre }) = posing[slot].take() else { continue };
             let (Some(e), Some(p)) = (entity.as_ref(), self.puppets[slot].as_mut()) else { continue };
+            let prop_palette;
             let (matrix, palette) = match p.sprite.as_mut() {
                 Some(cs) => {
                     p.first = false;
@@ -6040,8 +6070,8 @@ impl Play {
                         a.to_array()
                     });
                     p.slot4_at = slot_point(cs, 4, &m);
-                    p.pick_box = node_box(cs, &m);
-                    (m.to_cols(), if pose { cs.h.blend.iter().map(|m| m.to_cols()).collect::<Vec<_>>() } else { Vec::new() })
+                    p.pick_box = PickBox::Placed(Default::default());
+                    (m.to_cols(), pose_palette(&mut self.pose_palette, &cs.h.blend, pose))
                 }
                 None => {
                     // a prop's plate over its top (`petart`)
@@ -6050,7 +6080,7 @@ impl Play {
                     }
                     // its wheels turned by how far it has rolled, its arm by
                     // its throw (`petart`)
-                    let palette = match &p.prop {
+                    prop_palette = match &p.prop {
                         Some(rig) => {
                             let fwd = actor.to_cols()[2];
                             let rolled = self.petart.roll(slot, e.actor_pos, [fwd[0], fwd[1], fwd[2]]) / scale.max(1e-3);
@@ -6062,14 +6092,14 @@ impl Play {
                         }
                         None => Vec::new(),
                     };
-                    (actor.to_cols(), palette)
+                    (actor.to_cols(), prop_palette.as_slice())
                 }
             };
             p.actor_m = actor;
             p.centre = glam_to_matrix(matrix);
             g.renderer.set_instances(g.queue, &p.gpu, &[matrix]);
             if !palette.is_empty() {
-                g.renderer.set_palette(g.queue, &p.gpu, &palette);
+                g.renderer.set_palette(g.queue, &p.gpu, palette);
             }
             crate::lod::place(&mut p.gpu, &p.centre, &eye);
             p.gpu.visible = shown && skins_shown(e.creature.as_ref());
@@ -6081,7 +6111,7 @@ impl Play {
             if let Some((_, Some(cg))) = p.cape.as_mut() {
                 g.renderer.set_instances(g.queue, cg, &[matrix]);
                 if !palette.is_empty() {
-                    g.renderer.set_palette(g.queue, cg, &palette);
+                    g.renderer.set_palette(g.queue, cg, palette);
                 }
                 crate::lod::place(cg, &p.centre, &eye);
                 cg.visible = cape_shown(p.wisp, shown, p.gpu.visible);
@@ -7576,10 +7606,11 @@ impl Play {
             let off_upright = crate::mouse::to_segment(cursor, a, b);
             let name = e.creature.as_ref().map(|c| c.name.trim().to_string()).unwrap_or_default();
             let puppet = self.puppets.get(slot).and_then(|p| p.as_ref());
+            let pick_box = puppet.filter(|p| p.shown).and_then(|p| p.pick_box.get(p.sprite.as_ref()?, &p.centre));
             let boxed_how = match puppet {
                 None => "no body".to_string(),
                 Some(p) if !p.shown => "not shown".to_string(),
-                Some(p) => match p.pick_box {
+                Some(_) => match pick_box {
                     None => "no box".to_string(),
                     Some(bx) if !box_fits(bx, foot, head) => {
                         let c = (glam::Vec3::from(bx.0) + glam::Vec3::from(bx.1)) * 0.5 - foot;
@@ -7617,7 +7648,7 @@ impl Play {
             let depth = if (near_window(a) || near_window(b)) && crate::mouse::to_segment(cursor, a, b) <= reach {
                 depth
             } else {
-                let bx = self.puppets.get(slot).and_then(|p| p.as_ref()).filter(|p| p.shown).and_then(|p| p.pick_box).filter(|&bx| box_fits(bx, foot, head));
+                let bx = pick_box.filter(|&bx| box_fits(bx, foot, head));
                 let met = bx.zip(ray).and_then(|(bx, (n, f))| ray_meets_box(n, f, bx, PICK_BOX_PAD, PICK_BOX_GROW).map(|at| (bx, at)));
                 let Some((bx, at)) = met else { continue };
                 let middle = (glam::Vec3::from(bx.0) + glam::Vec3::from(bx.1)) * 0.5;
@@ -16365,6 +16396,57 @@ mod commands {
         assert!(box_fits(person, foot, foot + glam::Vec3::Y * 2.0));
         let stretched = ([80.0, 5.0, 180.0], [120.0, 7.0, 220.0]);
         assert!(!box_fits(stretched, foot, foot + glam::Vec3::Y * 2.0), "a person's box over a crowd");
+    }
+
+    #[test]
+    fn pick_box_is_lazy_and_belongs_to_one_placement() {
+        let mut h = vi::hsprite::HSprite::<Ee>::new(0);
+        h.nodes.resize(3, Default::default());
+        h.nodes[0].world = Matrix44::identity();
+        h.nodes[1].world = Matrix44::identity();
+        h.nodes[1].world.m[3].x = F::new(4.0);
+        let mut cs = CSprite::new(h, 0, 0, 0, F::ONE, false);
+        let mut m = Matrix44::identity();
+        m.m[3].z = F::new(15769.0);
+        let cache = PickBox::Placed(Default::default());
+        let PickBox::Placed(cell) = &cache else { unreachable!() };
+        assert!(cell.get().is_none());
+        let expected = node_box(&cs, &m);
+        assert!(expected.is_some());
+        assert_eq!(cache.get(&cs, &glam_to_matrix(m.to_cols())), expected);
+        assert_eq!(cell.get(), Some(&expected));
+        assert_eq!(cache.get(&cs, &m), expected);
+        assert_eq!(PickBox::Unplaced.get(&cs, &m), None, "slot skipped or replaced");
+
+        // A moving actor can reuse the last pose, but not its world box.
+        m.m[3].x = F::new(25327.0);
+        let next = PickBox::Placed(Default::default());
+        assert_ne!(node_box(&cs, &m), expected);
+        assert_eq!(next.get(&cs, &m), node_box(&cs, &m));
+        cs.h.nodes.clear();
+        let empty = PickBox::Placed(Default::default());
+        assert_eq!(empty.get(&cs, &m), None);
+        assert!(matches!(empty, PickBox::Placed(c) if c.get() == Some(&None)));
+    }
+
+    #[test]
+    fn pose_palette_reuses_storage_and_matches_each_upload() {
+        let blend: Vec<_> = (0..64).map(|i| {
+            let mut m = Matrix44::<Ee>::identity();
+            m.m[3].x = F::new(i as f32 + 0.25);
+            m.m[1].z = F::new(-0.0);
+            m
+        }).collect();
+        let mut buf = Vec::new();
+        pose_palette(&mut buf, &blend, true);
+        let allocation = (buf.as_ptr(), buf.capacity());
+        for (bones, pose) in [(&blend[..], true), (&blend[3..9], true), (&blend[..], false), (&blend[..0], true), (&blend[1..], true)] {
+            let old = if pose { bones.iter().map(|m| m.to_cols()).collect::<Vec<_>>() } else { Vec::new() };
+            let actual = pose_palette(&mut buf, bones, pose);
+            assert_eq!(actual.len(), old.len());
+            assert!(actual.iter().flatten().flatten().zip(old.iter().flatten().flatten()).all(|(a, b)| a.to_bits() == b.to_bits()));
+            assert_eq!((buf.as_ptr(), buf.capacity()), allocation);
+        }
     }
 
     #[test]
